@@ -33,8 +33,12 @@ class HipDNNEp : public OrtEp, public ApiPtrs {
 
   // Accessors
   Kernel* GetKernel(const std::string& name);
+#if HIPDNN_EP_HAS_HIPDNN
   hipdnnHandle_t GetHipDNNHandle() const { return hipdnn_handle_; }
+#endif
+#if HIPDNN_EP_HAS_HIPBLASLT
   hipblaslt_handle_t GetHipBlasLtHandle() const { return hipblaslt_handle_; }
+#endif
   HipDNNEpFactory& GetFactory() { return factory_; }
 
  private:
@@ -84,11 +88,15 @@ class HipDNNEp : public OrtEp, public ApiPtrs {
   //     cache keying (op_type, shapes, attributes), thread synchronization, and
   //     handle affinity considerations.
 
+#if HIPDNN_EP_HAS_HIPDNN
   // hipDNN handle
   hipdnnHandle_t hipdnn_handle_{nullptr};
+#endif
 
+#if HIPDNN_EP_HAS_HIPBLASLT
   // hipBLAS-LT handle (optional, for MatMul/Gemm)
   hipblaslt_handle_t hipblaslt_handle_{nullptr};
+#endif
 
   // Compiled kernels
   std::unordered_map<std::string, std::unique_ptr<Kernel>> kernels_;

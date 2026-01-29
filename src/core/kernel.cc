@@ -30,6 +30,7 @@ OrtStatus* Kernel::BuildAndCompile(Ort::ConstGraph graph) {
   std::vector<Ort::ConstValueInfo> graph_outputs = graph.GetOutputs();
   std::vector<Ort::ConstNode> nodes = graph.GetNodes();
 
+#ifdef HIPDNN_EP_ENABLE_TORCH_MLIR
   // Use Torch-MLIR path if requested
   if (config_.useTorchMlir()) {
     if (config_.getHipDNNHandle() == nullptr) {
@@ -56,8 +57,27 @@ OrtStatus* Kernel::BuildAndCompile(Ort::ConstGraph graph) {
     }
     return nullptr;
   }
+#endif
 
-  // Try hipBLAS-LT first if available
+#if HIPDNN_EP_HAS_HIPBLASLT
+  // Check if this is an element-wise/simple operation
+  if (nodes.size() == 1) {
+    std::string op_type = nodes[0].GetOperatorType();
+    if (op_type == "Reshape" || op_type == "Transpose" || 
+        op_type == "Mul" || op_type == "Softmax" ||
+        op_type == "Tile" || op_type == "Concat") {
+      elementwise_graph_ = std::make_unique<ElementwiseGraph>(ort_api_);
+      OrtStatus* status = elementwise_graph_->Build(graph_inputs, graph_outputs, nodes);
+      if (status == nullptr) {
+        return nullptr;  // Success
+      }
+      // ElementwiseGraph failed, fall back
+      ort_api_.ReleaseStatus(status);
+      elementwise_graph_.reset();
+    }
+  }
+
+  // Try hipBLAS-LT for MatMul/Gemm
   if (config_.useHipBlasLT()) {
     blas_graph_ = std::make_unique<BlasGraph>(ort_api_, config_.getHipBlasLtHandle());
     OrtStatus* status = blas_graph_->Build(graph_inputs, graph_outputs, nodes);
@@ -68,7 +88,9 @@ OrtStatus* Kernel::BuildAndCompile(Ort::ConstGraph graph) {
     ort_api_.ReleaseStatus(status);
     blas_graph_.reset();
   }
+#endif
 
+#if HIPDNN_EP_HAS_HIPDNN
   // Standard hipDNN graph path
   if (config_.useHipDNN()) {
     hipdnn_graph_ = std::make_unique<HipDNNGraph>(config_.getHipDNNHandle());
@@ -78,17 +100,25 @@ OrtStatus* Kernel::BuildAndCompile(Ort::ConstGraph graph) {
     }
     return HIPDNN_STATUS_TO_ORT(ort_api_, hipdnn_graph_->Compile());
   }
+#endif
 
-  RETURN_ERROR(ort_api_, ORT_EP_FAIL, "Unable to build and compile graph");
+  RETURN_ERROR(ort_api_, ORT_EP_FAIL, "Unable to build and compile graph - no backend available");
 }
 
 OrtStatus* Kernel::Execute(OrtKernelContext* kernel_ctx) {
+#if HIPDNN_EP_HAS_HIPBLASLT
+  if (elementwise_graph_) {
+    return elementwise_graph_->Execute(kernel_ctx);
+  }
   if (blas_graph_) {
     return blas_graph_->Execute(kernel_ctx);
   }
+#endif
+#if HIPDNN_EP_HAS_HIPDNN
   if (hipdnn_graph_) {
     return HIPDNN_STATUS_TO_ORT(ort_api_, hipdnn_graph_->Execute(kernel_ctx));
   }
+#endif
   RETURN_ERROR(ort_api_, ORT_EP_FAIL, "No compiled graph available for execution");
 }
 

@@ -46,8 +46,12 @@ target_link_libraries(hipdnn_ep_tests PRIVATE
   GTest::gtest_main
   ${ONNXRUNTIME_LIB}
   hip::host
-  dl
 )
+
+# Link dl library on Unix-like systems only
+if(UNIX)
+  target_link_libraries(hipdnn_ep_tests PRIVATE dl)
+endif()
 
 target_compile_definitions(hipdnn_ep_tests PRIVATE
   HIPDNN_EP_LIB_PATH="$<TARGET_FILE:hipdnn_ep>"
@@ -58,6 +62,7 @@ target_compile_definitions(hipdnn_ep_tests PRIVATE
 add_subdirectory(core)
 add_subdirectory(hipdnn)
 add_subdirectory(hipblaslt)
+add_subdirectory(llm)
 if(HIPDNN_EP_ENABLE_TORCH_MLIR)
   add_subdirectory(torch_mlir)
 endif()

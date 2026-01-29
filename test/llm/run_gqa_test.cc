@@ -39,8 +39,8 @@ int main(int argc, char* argv[]) {
     }
 
     Ort::InitApi(api);
-    // Use INFO level to see EP node claiming logs
-    auto env = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_INFO, "RunGQATest");
+    // Use WARNING level for clean output
+    auto env = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_WARNING, "RunGQATest");
     Ort::GetApi().DisableTelemetryEvents(*env);
 
     std::string ep_name = "CPU";

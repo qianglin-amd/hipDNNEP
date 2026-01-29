@@ -69,3 +69,23 @@ target_compile_definitions(gqa_test_run PRIVATE
 
 add_dependencies(gqa_test_run generate_gqa_models)
 
+# Accuracy test executable
+add_executable(gqa_accuracy accuracy_gqa.cc)
+
+target_include_directories(gqa_accuracy PRIVATE
+  ${CMAKE_SOURCE_DIR}/include
+  ${ONNXRUNTIME_INCLUDE_DIR}
+)
+
+target_link_libraries(gqa_accuracy PRIVATE
+  ${ONNXRUNTIME_LIB}
+  hip::host
+)
+
+target_compile_definitions(gqa_accuracy PRIVATE
+  HIPDNN_EP_LIB_PATH="$<TARGET_FILE:hipdnn_ep>"
+  ORT_API_MANUAL_INIT
+)
+
+add_dependencies(gqa_accuracy generate_gqa_models)
+

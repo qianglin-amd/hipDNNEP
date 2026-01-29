@@ -24,9 +24,10 @@ class HipDNNConvTest : public ::testing::Test {
     env_ = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_WARNING, "HipDNNConvTest");
 
     // Register EP
-    const char* lib_path = HIPDNN_EP_LIB_PATH;
-    OrtStatus* status = Ort::GetApi().RegisterExecutionProviderLibrary(
-        *env_, "HipDNN", lib_path);
+        const char* lib_path = HIPDNN_EP_LIB_PATH;
+        std::wstring lib_path_w(lib_path, lib_path + strlen(lib_path));
+        OrtStatus* status = Ort::GetApi().RegisterExecutionProviderLibrary(
+            *env_, "HipDNN", lib_path_w.c_str());
 
     if (status != nullptr) {
       std::string error_msg = Ort::GetApi().GetErrorMessage(status);
@@ -112,7 +113,9 @@ TEST_F(HipDNNConvTest, BasicConv2D) {
   std::vector<float> cpu_output;
   {
     Ort::SessionOptions session_options;
-    Ort::Session session(*env_, CONV_TEST_MODEL_PATH, session_options);
+    const char* model_path = CONV_TEST_MODEL_PATH;
+    std::wstring model_path_w(model_path, model_path + strlen(model_path));
+    Ort::Session session(*env_, model_path_w.c_str(), session_options);
 
     auto memory_info = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
     Ort::Value input_tensor = Ort::Value::CreateTensor<float>(
@@ -167,7 +170,9 @@ TEST_F(HipDNNConvTest, BasicConv2D) {
     }
 
     std::cout << "Creating session with HipDNN EP..." << std::endl;
-    Ort::Session session(*env_, CONV_TEST_MODEL_PATH, session_options);
+    const char* model_path = CONV_TEST_MODEL_PATH;
+    std::wstring model_path_w(model_path, model_path + strlen(model_path));
+    Ort::Session session(*env_, model_path_w.c_str(), session_options);
     std::cout << "Session created successfully" << std::endl;
 
     auto memory_info = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);

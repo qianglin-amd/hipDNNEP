@@ -241,6 +241,253 @@ static bool IsSupportedGemm(Ort::ConstNode node) {
   }
 }
 
+// Check if a Reshape node is supported by this EP
+// Reshape is a metadata-only operation - no data movement needed
+static bool IsSupportedReshape(Ort::ConstNode node) {
+  try {
+    std::vector<Ort::ConstValueInfo> inputs = node.GetInputs();
+    std::vector<Ort::ConstValueInfo> outputs = node.GetOutputs();
+
+    // Reshape requires 2 inputs (data, shape) and 1 output
+    if (inputs.size() != 2 || outputs.size() != 1) {
+      return false;
+    }
+
+    // Check data type - we support float and float16
+    ONNXTensorElementDataType dtype = GetTensorElementType(inputs[0]);
+    if (dtype != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT &&
+        dtype != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16) {
+      return false;
+    }
+
+    // Output type must match input type
+    ONNXTensorElementDataType out_type = GetTensorElementType(outputs[0]);
+    if (dtype != out_type) {
+      return false;
+    }
+
+    // Input and output must have static shapes
+    auto in_shape = GetTensorShape(inputs[0]);
+    auto out_shape = GetTensorShape(outputs[0]);
+    if (!in_shape.has_value() || !out_shape.has_value()) {
+      return false;
+    }
+
+    // Verify element count matches (sanity check)
+    int64_t in_elements = 1, out_elements = 1;
+    for (auto dim : *in_shape) in_elements *= dim;
+    for (auto dim : *out_shape) out_elements *= dim;
+    if (in_elements != out_elements) {
+      return false;
+    }
+
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+// Check if a Transpose node is supported by this EP
+static bool IsSupportedTranspose(Ort::ConstNode node) {
+  try {
+    std::vector<Ort::ConstValueInfo> inputs = node.GetInputs();
+    std::vector<Ort::ConstValueInfo> outputs = node.GetOutputs();
+
+    // Transpose requires 1 input and 1 output
+    if (inputs.size() != 1 || outputs.size() != 1) {
+      return false;
+    }
+
+    // Check data type - we support float and float16
+    ONNXTensorElementDataType dtype = GetTensorElementType(inputs[0]);
+    if (dtype != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT &&
+        dtype != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16) {
+      return false;
+    }
+
+    // Output type must match input type
+    ONNXTensorElementDataType out_type = GetTensorElementType(outputs[0]);
+    if (dtype != out_type) {
+      return false;
+    }
+
+    // Input must have static shape
+    auto in_shape = GetTensorShape(inputs[0]);
+    if (!in_shape.has_value()) {
+      return false;
+    }
+
+    // Support 2D, 3D, and 4D tensors
+    size_t rank = in_shape->size();
+    if (rank < 2 || rank > 4) {
+      return false;
+    }
+
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+// Check if a Mul node is supported by this EP
+static bool IsSupportedMul(Ort::ConstNode node) {
+  try {
+    std::vector<Ort::ConstValueInfo> inputs = node.GetInputs();
+    std::vector<Ort::ConstValueInfo> outputs = node.GetOutputs();
+
+    // Mul requires 2 inputs and 1 output
+    if (inputs.size() != 2 || outputs.size() != 1) {
+      return false;
+    }
+
+    // Check data type - we support float and float16
+    ONNXTensorElementDataType dtype = GetTensorElementType(inputs[0]);
+    if (dtype != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT &&
+        dtype != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16) {
+      return false;
+    }
+
+    // All types must match
+    if (GetTensorElementType(inputs[1]) != dtype ||
+        GetTensorElementType(outputs[0]) != dtype) {
+      return false;
+    }
+
+    // All shapes must be static for now
+    auto shape_a = GetTensorShape(inputs[0]);
+    auto shape_b = GetTensorShape(inputs[1]);
+    auto shape_out = GetTensorShape(outputs[0]);
+    if (!shape_a.has_value() || !shape_b.has_value() || !shape_out.has_value()) {
+      return false;
+    }
+
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+// Check if a Softmax node is supported by this EP
+static bool IsSupportedSoftmax(Ort::ConstNode node) {
+  try {
+    std::vector<Ort::ConstValueInfo> inputs = node.GetInputs();
+    std::vector<Ort::ConstValueInfo> outputs = node.GetOutputs();
+
+    // Softmax requires 1 input and 1 output
+    if (inputs.size() != 1 || outputs.size() != 1) {
+      return false;
+    }
+
+    // Check data type - we support float and float16
+    ONNXTensorElementDataType dtype = GetTensorElementType(inputs[0]);
+    if (dtype != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT &&
+        dtype != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16) {
+      return false;
+    }
+
+    // Output type must match input type
+    if (GetTensorElementType(outputs[0]) != dtype) {
+      return false;
+    }
+
+    // Shape must be static
+    auto shape = GetTensorShape(inputs[0]);
+    if (!shape.has_value()) {
+      return false;
+    }
+
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+// Check if a Tile node is supported by this EP
+static bool IsSupportedTile(Ort::ConstNode node) {
+  try {
+    std::vector<Ort::ConstValueInfo> inputs = node.GetInputs();
+    std::vector<Ort::ConstValueInfo> outputs = node.GetOutputs();
+
+    // Tile requires 2 inputs (data, repeats) and 1 output
+    if (inputs.size() != 2 || outputs.size() != 1) {
+      return false;
+    }
+
+    // Check data type - we support float and float16
+    ONNXTensorElementDataType dtype = GetTensorElementType(inputs[0]);
+    if (dtype != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT &&
+        dtype != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16) {
+      return false;
+    }
+
+    // Output type must match input type
+    if (GetTensorElementType(outputs[0]) != dtype) {
+      return false;
+    }
+
+    // Repeats input must be an initializer (constant)
+    // For now, we'll just check that input exists - actual initializer check needs graph context
+    // This is sufficient for GQA models where repeats are always constant
+
+    // Input and output shapes must be static
+    auto input_shape = GetTensorShape(inputs[0]);
+    auto output_shape = GetTensorShape(outputs[0]);
+    if (!input_shape.has_value() || !output_shape.has_value()) {
+      return false;
+    }
+
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+// Check if a Concat node is supported by this EP
+static bool IsSupportedConcat(Ort::ConstNode node) {
+  try {
+    std::vector<Ort::ConstValueInfo> inputs = node.GetInputs();
+    std::vector<Ort::ConstValueInfo> outputs = node.GetOutputs();
+
+    // Concat requires at least 2 inputs and 1 output
+    if (inputs.size() < 2 || outputs.size() != 1) {
+      return false;
+    }
+
+    // Check data type - we support float and float16
+    ONNXTensorElementDataType dtype = GetTensorElementType(inputs[0]);
+    if (dtype != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT &&
+        dtype != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16) {
+      return false;
+    }
+
+    // All inputs and output must have same type
+    for (const auto& input : inputs) {
+      if (GetTensorElementType(input) != dtype) {
+        return false;
+      }
+    }
+    if (GetTensorElementType(outputs[0]) != dtype) {
+      return false;
+    }
+
+    // All shapes must be static
+    for (const auto& input : inputs) {
+      auto shape = GetTensorShape(input);
+      if (!shape.has_value()) {
+        return false;
+      }
+    }
+    auto output_shape = GetTensorShape(outputs[0]);
+    if (!output_shape.has_value()) {
+      return false;
+    }
+
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
 // Check if an op is supported by this EP
 static bool IsSupportedOp(Ort::ConstNode node, bool matmul_supported) {
   std::string op_type = node.GetOperatorType();
@@ -257,6 +504,34 @@ static bool IsSupportedOp(Ort::ConstNode node, bool matmul_supported) {
     if (op_type == "Gemm") {
       return IsSupportedGemm(node);
     }
+  }
+
+  // Reshape and Transpose - metadata/memory layout operations
+  if (op_type == "Reshape") {
+    return IsSupportedReshape(node);
+  }
+
+  if (op_type == "Transpose") {
+    return IsSupportedTranspose(node);
+  }
+
+  // Element-wise operations
+  if (op_type == "Mul") {
+    return IsSupportedMul(node);
+  }
+
+  // Softmax
+  if (op_type == "Softmax") {
+    return IsSupportedSoftmax(node);
+  }
+
+  // Tile and Concat
+  if (op_type == "Tile") {
+    return IsSupportedTile(node);
+  }
+
+  if (op_type == "Concat") {
+    return IsSupportedConcat(node);
   }
 
   // Add more operations here as we implement them

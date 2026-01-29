@@ -27,9 +27,10 @@ class HipDNNEpLoadTest : public ::testing::Test {
 
 TEST_F(HipDNNEpLoadTest, RegisterEpLibrary) {
   const char* lib_path = HIPDNN_EP_LIB_PATH;
+  std::wstring lib_path_w(lib_path, lib_path + strlen(lib_path));
 
   OrtStatus* status = Ort::GetApi().RegisterExecutionProviderLibrary(
-      *env_, "HipDNN", lib_path);
+      *env_, "HipDNN", lib_path_w.c_str());
 
   if (status != nullptr) {
     std::string error_msg = Ort::GetApi().GetErrorMessage(status);
@@ -42,10 +43,11 @@ TEST_F(HipDNNEpLoadTest, RegisterEpLibrary) {
 
 TEST_F(HipDNNEpLoadTest, GetEpDevices) {
   const char* lib_path = HIPDNN_EP_LIB_PATH;
+  std::wstring lib_path_w(lib_path, lib_path + strlen(lib_path));
 
   // First register the EP
   OrtStatus* status = Ort::GetApi().RegisterExecutionProviderLibrary(
-      *env_, "HipDNN", lib_path);
+      *env_, "HipDNN", lib_path_w.c_str());
 
   if (status != nullptr) {
     std::string error_msg = Ort::GetApi().GetErrorMessage(status);

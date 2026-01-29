@@ -76,7 +76,8 @@ if (-not $TestsOnly -or $Clean -or -not (Test-Path $BUILD_DIR)) {
     try {
         $config_args = @(
             "--preset", "Windows-RelWithDebInfo",
-            "-DONNXRUNTIME_LIB_DIR=C:/Users/linqiang/2026-src/onnxruntime/build/Windows/Release"
+            "-DONNXRUNTIME_LIB_DIR=C:/Users/linqiang/2026-src/onnxruntime/build/Windows/Release",
+            "-DCMAKE_HIP_ARCHITECTURES=gfx1152"
         )
         
         & cmake @config_args 2>&1 | Out-Host

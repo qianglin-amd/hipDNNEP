@@ -5,6 +5,16 @@
 # (must be after add_library since they use target_sources/target_link_libraries)
 add_subdirectory(utils)
 add_subdirectory(core)
-add_subdirectory(hipdnn_graph)
-add_subdirectory(blas_graph)
-add_subdirectory(torch_mlir_graph)
+
+if(HIPDNN_FOUND)
+  add_subdirectory(hipdnn_graph)
+endif()
+
+if(hipblaslt_FOUND)
+  add_subdirectory(blas_graph)
+  add_subdirectory(elementwise_graph)  # Reshape, Transpose support
+endif()
+
+if(HIPDNN_EP_ENABLE_TORCH_MLIR)
+  add_subdirectory(torch_mlir_graph)
+endif()

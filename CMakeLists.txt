@@ -74,9 +74,16 @@ list(APPEND CMAKE_PREFIX_PATH "${THEROCK_DIST}/../../third-party/nlohmann-json/d
 # Find HIP from TheRock
 find_package(hip REQUIRED CONFIG)
 
-# Find hipDNN from TheRock
-find_package(hipdnn_frontend CONFIG REQUIRED)
-find_package(hipdnn_backend CONFIG REQUIRED)
+# Find hipDNN from TheRock (optional on Windows)
+find_package(hipdnn_frontend CONFIG)
+find_package(hipdnn_backend CONFIG)
+if(hipdnn_frontend_FOUND AND hipdnn_backend_FOUND)
+  message(STATUS "Found hipDNN: Conv2D support enabled")
+  set(HIPDNN_FOUND TRUE)
+else()
+  message(WARNING "hipDNN not found: Conv2D support disabled (Windows does not yet provide hipDNN packages)")
+  set(HIPDNN_FOUND FALSE)
+endif()
 
 # Find hipBLAS-LT from TheRock (optional)
 find_package(hipblaslt CONFIG)
@@ -112,10 +119,24 @@ target_include_directories(hipdnn_ep
 
 target_link_libraries(hipdnn_ep
   PRIVATE
-    hipdnn_frontend
-    hipdnn_backend
     hip::host
 )
+
+# Link hipDNN if available
+if(HIPDNN_FOUND)
+  target_link_libraries(hipdnn_ep PRIVATE hipdnn_frontend hipdnn_backend)
+  target_compile_definitions(hipdnn_ep PRIVATE HIPDNN_EP_HAS_HIPDNN=1)
+else()
+  target_compile_definitions(hipdnn_ep PRIVATE HIPDNN_EP_HAS_HIPDNN=0)
+endif()
+
+# Link hipBLAS-LT if available
+if(hipblaslt_FOUND)
+  target_link_libraries(hipdnn_ep PRIVATE roc::hipblaslt)
+  target_compile_definitions(hipdnn_ep PRIVATE HIPDNN_EP_HAS_HIPBLASLT=1)
+else()
+  target_compile_definitions(hipdnn_ep PRIVATE HIPDNN_EP_HAS_HIPBLASLT=0)
+endif()
 
 # Include subdirectories for modular source/config management
 # (must be after add_library since subdirectories use target_sources/target_link_libraries)
