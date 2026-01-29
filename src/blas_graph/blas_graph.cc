@@ -67,12 +67,14 @@ struct BlasGraphImpl {
     }
   }
 
-  OrtStatus* Initialize(int64_t m, int64_t n, int64_t k,
+  OrtStatus* Initialize(int64_t m, int64_t n, int64_t k, int64_t batch_count,
+                        int64_t stride_a, int64_t stride_b, int64_t stride_c,
                         bool is_float16, bool trans_a, bool trans_b,
                         float alpha, float beta, bool has_bias) {
     alpha_ = alpha;
     beta_ = has_bias ? beta : 0.0f;
     has_bias_ = has_bias;
+    batch_count_ = batch_count;
 
     // Determine data type
     hipDataType dtype = is_float16 ? HIP_R_16F : HIP_R_32F;
@@ -123,6 +125,47 @@ struct BlasGraphImpl {
                     hipblasLtMatrixLayoutCreate(&layout_c_, dtype, m, n, ldc));
     HIPBLASLT_CHECK(ort_api_,
                     hipblasLtMatrixLayoutCreate(&layout_d_, dtype, m, n, ldd));
+
+    // Set batch attributes for batched MatMul
+    if (batch_count > 1) {
+      int32_t batch_count_32 = static_cast<int32_t>(batch_count);
+      
+      HIPBLASLT_CHECK(ort_api_,
+                      hipblasLtMatrixLayoutSetAttribute(layout_a_,
+                                                        HIPBLASLT_MATRIX_LAYOUT_BATCH_COUNT,
+                                                        &batch_count_32, sizeof(batch_count_32)));
+      HIPBLASLT_CHECK(ort_api_,
+                      hipblasLtMatrixLayoutSetAttribute(layout_a_,
+                                                        HIPBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET,
+                                                        &stride_a, sizeof(stride_a)));
+
+      HIPBLASLT_CHECK(ort_api_,
+                      hipblasLtMatrixLayoutSetAttribute(layout_b_,
+                                                        HIPBLASLT_MATRIX_LAYOUT_BATCH_COUNT,
+                                                        &batch_count_32, sizeof(batch_count_32)));
+      HIPBLASLT_CHECK(ort_api_,
+                      hipblasLtMatrixLayoutSetAttribute(layout_b_,
+                                                        HIPBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET,
+                                                        &stride_b, sizeof(stride_b)));
+
+      HIPBLASLT_CHECK(ort_api_,
+                      hipblasLtMatrixLayoutSetAttribute(layout_c_,
+                                                        HIPBLASLT_MATRIX_LAYOUT_BATCH_COUNT,
+                                                        &batch_count_32, sizeof(batch_count_32)));
+      HIPBLASLT_CHECK(ort_api_,
+                      hipblasLtMatrixLayoutSetAttribute(layout_c_,
+                                                        HIPBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET,
+                                                        &stride_c, sizeof(stride_c)));
+
+      HIPBLASLT_CHECK(ort_api_,
+                      hipblasLtMatrixLayoutSetAttribute(layout_d_,
+                                                        HIPBLASLT_MATRIX_LAYOUT_BATCH_COUNT,
+                                                        &batch_count_32, sizeof(batch_count_32)));
+      HIPBLASLT_CHECK(ort_api_,
+                      hipblasLtMatrixLayoutSetAttribute(layout_d_,
+                                                        HIPBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET,
+                                                        &stride_c, sizeof(stride_c)));
+    }
 
     // Create preference and set workspace size limit
     HIPBLASLT_CHECK(ort_api_, hipblasLtMatmulPreferenceCreate(&preference_));
@@ -205,6 +248,7 @@ struct BlasGraphImpl {
   // Execution state
   float alpha_{1.0f};
   float beta_{0.0f};
+  int64_t batch_count_{1};
   std::vector<char> workspace_;
   std::vector<int64_t> output_shape_;
   bool has_bias_{false};
@@ -259,8 +303,13 @@ OrtStatus* BlasGraph::Build(
     RETURN_ERROR(impl_->ort_api_, ORT_EP_FAIL, "MatMul/Gemm requires static shapes");
   }
 
+  size_t a_rank = a_shape->size();
+  size_t b_rank = b_shape->size();
+
   // Determine M, N, K and transpose flags
   int64_t m, n, k;
+  int64_t batch_count = 1;
+  int64_t stride_a = 0, stride_b = 0, stride_c = 0;
   bool trans_a = false;
   bool trans_b = false;
   float alpha = 1.0f;
@@ -268,13 +317,41 @@ OrtStatus* BlasGraph::Build(
   bool has_bias = false;
 
   if (op_type == "MatMul") {
-    // MatMul: A[M,K] @ B[K,N] = Y[M,N] (row-major)
-    // For row-major to column-major: compute B^T @ A^T = (A @ B)^T
-    // Swap m and n for the BLAS call (we pass B, A instead of A, B)
-    m = (*a_shape)[0];
-    k = (*a_shape)[1];
-    n = (*b_shape)[1];
+    // MatMul supports batched operations
+    // A[..., M, K] @ B[..., K, N] = Y[..., M, N]
+    
+    // Get matrix dimensions from last two dims
+    m = (*a_shape)[a_rank - 2];
+    k = (*a_shape)[a_rank - 1];
+    n = (*b_shape)[b_rank - 1];
+
+    // Calculate batch count from leading dimensions
+    // For simplicity, flatten all batch dims into one
+    if (a_rank > 2 || b_rank > 2) {
+      // Calculate batch count - product of all batch dimensions
+      int64_t a_batch = 1, b_batch = 1;
+      for (size_t i = 0; i < a_rank - 2; ++i) {
+        a_batch *= (*a_shape)[i];
+      }
+      for (size_t i = 0; i < b_rank - 2; ++i) {
+        b_batch *= (*b_shape)[i];
+      }
+      
+      // Batch count is the max (broadcasting handled by hipBLAS-LT)
+      batch_count = std::max(a_batch, b_batch);
+      
+      // Calculate strides (elements between batches)
+      // For row-major: stride = M * K for A, K * N for B, M * N for C
+      stride_a = (a_batch > 1) ? (m * k) : 0;  // 0 means broadcast
+      stride_b = (b_batch > 1) ? (k * n) : 0;
+      stride_c = m * n;
+    }
   } else {
+    // Gemm: only 2D supported
+    if (a_rank != 2 || b_rank != 2) {
+      RETURN_ERROR(impl_->ort_api_, ORT_EP_FAIL, "Gemm only supports 2D matrices");
+    }
+    
     // Gemm: Y = alpha * op(A) @ op(B) + beta * C
     // ONNX transpose flags apply to the logical operation, but we also
     // need to account for row-major to column-major conversion
@@ -298,7 +375,9 @@ OrtStatus* BlasGraph::Build(
   }
 
   // Swap m and n for BLAS (we compute B @ A with dimensions [N,K] @ [K,M] = [N,M])
-  return impl_->Initialize(n, m, k, is_float16, trans_a, trans_b, alpha, beta, has_bias);
+  // Also swap strides accordingly
+  return impl_->Initialize(n, m, k, batch_count, stride_b, stride_a, stride_c,
+                           is_float16, trans_a, trans_b, alpha, beta, has_bias);
 }
 
 OrtStatus* BlasGraph::Execute(OrtKernelContext* kernel_ctx) {

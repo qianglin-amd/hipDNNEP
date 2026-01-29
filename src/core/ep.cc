@@ -7,9 +7,13 @@
 #include "hipdnn_ep/core/node_compute_info.h"
 #include "hipdnn_ep/utils/ep_utils.h"
 
+#if HIPDNN_EP_HAS_HIPBLASLT
 #include "hipdnn_ep/blas_graph/blas_graph.h"
+#endif
 
+#if HIPDNN_EP_HAS_HIPDNN
 #include <hipdnn_backend.h>
+#endif
 
 namespace hipdnn_ep {
 
@@ -78,6 +82,7 @@ static bool IsSupportedConv(Ort::ConstNode node) {
 }
 
 // Check if a MatMul node is supported by this EP
+// Supports 2D, 3D, and 4D (batched) MatMul operations
 static bool IsSupportedMatMul(Ort::ConstNode node) {
   try {
     std::vector<Ort::ConstValueInfo> inputs = node.GetInputs();
@@ -102,7 +107,7 @@ static bool IsSupportedMatMul(Ort::ConstNode node) {
       return false;
     }
 
-    // Check shapes - only 2D matrices supported (no batched matmul)
+    // Check shapes - support 2D, 3D, and 4D tensors
     auto a_shape = GetTensorShape(inputs[0]);
     auto b_shape = GetTensorShape(inputs[1]);
 
@@ -110,13 +115,42 @@ static bool IsSupportedMatMul(Ort::ConstNode node) {
       return false;  // Dynamic shapes not supported yet
     }
 
-    if (a_shape->size() != 2 || b_shape->size() != 2) {
-      return false;  // Only 2D matrices supported
+    size_t a_rank = a_shape->size();
+    size_t b_rank = b_shape->size();
+
+    // Support 2D, 3D, and 4D tensors
+    if (a_rank < 2 || a_rank > 4 || b_rank < 2 || b_rank > 4) {
+      return false;
     }
 
-    // Verify dimension compatibility: A[M,K] @ B[K,N] = Y[M,N]
-    if ((*a_shape)[1] != (*b_shape)[0]) {
+    // Get the last two dimensions (matrix dimensions)
+    // For MatMul: A[..., M, K] @ B[..., K, N] = Y[..., M, N]
+    int64_t a_k = (*a_shape)[a_rank - 1];  // K dimension of A
+    int64_t b_k = (*b_shape)[b_rank - 2];  // K dimension of B
+
+    // Verify K dimensions match
+    if (a_k != b_k) {
       return false;  // K dimensions must match
+    }
+
+    // For batched matmul, check batch dimensions are compatible
+    // Batch dims must be equal or broadcastable (1 or equal)
+    if (a_rank > 2 && b_rank > 2) {
+      // Both have batch dimensions - check they're compatible
+      size_t max_batch_dims = std::max(a_rank, b_rank) - 2;
+      for (size_t i = 0; i < max_batch_dims; ++i) {
+        int64_t a_dim = 1, b_dim = 1;
+        if (i < a_rank - 2) {
+          a_dim = (*a_shape)[a_rank - 3 - i];
+        }
+        if (i < b_rank - 2) {
+          b_dim = (*b_shape)[b_rank - 3 - i];
+        }
+        // Must be equal or one of them is 1 (broadcastable)
+        if (a_dim != b_dim && a_dim != 1 && b_dim != 1) {
+          return false;
+        }
+      }
     }
 
     return true;
@@ -248,14 +282,18 @@ HipDNNEp::HipDNNEp(HipDNNEpFactory& factory, const Config& config, const OrtLogg
   CreateAllocator = CreateAllocatorImpl;
   CreateSyncStreamForDevice = CreateSyncStreamForDeviceImpl;
 
+#if HIPDNN_EP_HAS_HIPDNN
   // Initialize hipDNN
   hipdnnStatus_t status = hipdnnCreate(&hipdnn_handle_);
   if (status != HIPDNN_STATUS_SUCCESS) {
     throw std::runtime_error("Failed to create hipDNN handle");
   }
+#endif
 
+#if HIPDNN_EP_HAS_HIPBLASLT
   // Initialize hipBLAS-LT for MatMul/Gemm operations (nullptr if unavailable)
   hipblaslt_handle_ = CreateHipBlasLtHandle();
+#endif
 
   IGNORE_ORTSTATUS(ort_api.Logger_LogMessage(
       &logger_, ORT_LOGGING_LEVEL_INFO,
@@ -266,13 +304,17 @@ HipDNNEp::HipDNNEp(HipDNNEpFactory& factory, const Config& config, const OrtLogg
 HipDNNEp::~HipDNNEp() {
   kernels_.clear();
 
+#if HIPDNN_EP_HAS_HIPBLASLT
   DestroyHipBlasLtHandle(hipblaslt_handle_);
   hipblaslt_handle_ = nullptr;
+#endif
 
+#if HIPDNN_EP_HAS_HIPDNN
   if (hipdnn_handle_) {
     hipdnnDestroy(hipdnn_handle_);
     hipdnn_handle_ = nullptr;
   }
+#endif
 }
 
 Kernel* HipDNNEp::GetKernel(const std::string& name) {
@@ -307,18 +349,29 @@ OrtStatus* ORT_API_CALL HipDNNEp::GetCapabilityImpl(
     std::vector<Ort::ConstNode> supported_nodes;
     bool matmul_supported = (ep->hipblaslt_handle_ != nullptr);
 
+    // Log all nodes for debugging
+    LOG(ep->ort_api, ep->logger_, INFO,
+        "HipDNN EP: Analyzing " << nodes.size() << " nodes, hipBLAS-LT=" << matmul_supported);
+
     for (const auto& node : nodes) {
-      if (IsSupportedOp(node, matmul_supported)) {
+      std::string op_type = node.GetOperatorType();
+      bool is_supported = IsSupportedOp(node, matmul_supported);
+      
+      if (is_supported) {
         supported_nodes.push_back(node);
+        LOG(ep->ort_api, ep->logger_, INFO,
+            "HipDNN EP: CLAIMING node: " << op_type);
       }
     }
 
     if (supported_nodes.empty()) {
+      LOG(ep->ort_api, ep->logger_, INFO,
+          "HipDNN EP: No supported nodes found, falling back to CPU");
       return nullptr;
     }
 
     LOG(ep->ort_api, ep->logger_, INFO,
-        "HipDNN EP: Found " << supported_nodes.size() << " supported nodes");
+        "HipDNN EP: Found " << supported_nodes.size() << " supported nodes out of " << nodes.size());
 
     // For now, claim nodes individually (no fusion)
     // TODO: Add fusion support for Conv+Bias+Relu patterns
@@ -366,8 +419,12 @@ OrtStatus* ORT_API_CALL HipDNNEp::CompileImpl(
 
       // Create kernel and build/compile the graph
       KernelConfig kernel_config;
-      kernel_config.setHipDNNHandle(ep->hipdnn_handle_)
-          .setHipBlasLtHandle(ep->hipblaslt_handle_);
+#if HIPDNN_EP_HAS_HIPDNN
+      kernel_config.setHipDNNHandle(ep->hipdnn_handle_);
+#endif
+#if HIPDNN_EP_HAS_HIPBLASLT
+      kernel_config.setHipBlasLtHandle(ep->hipblaslt_handle_);
+#endif
       if (ep->config_.use_torch_mlir) {
         kernel_config.setUseTorchMlir(ep->config_.dump_torch_mlir);
       }
