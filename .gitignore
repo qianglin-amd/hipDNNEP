@@ -2,3 +2,10 @@
 .vscode/
 .venv
 CMakeUserPresets.json
+
+# Large model files (keep only example models)
+test_models/gpt_oss_20b/*.safetensors
+test_models/gpt_oss_20b/model.safetensors.index.json
+test_models/gpt_oss_20b_gqa_layers/*.onnx
+!test_models/gpt_oss_20b_gqa_layers/gqa_layer_00.onnx
+test_models/gpt_oss_20b_gqa_layers_extra/

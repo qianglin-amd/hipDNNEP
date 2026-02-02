@@ -60,6 +60,39 @@ OrtStatus* Kernel::BuildAndCompile(Ort::ConstGraph graph) {
 #endif
 
 #if HIPDNN_EP_HAS_HIPBLASLT
+  // Check if this is a full GQA pattern that can be fused (23 nodes for GPT-OSS)
+  if (nodes.size() >= 20 && nodes.size() <= 30) {
+    // Try to detect GQA pattern: multiple MatMuls + Transpose + Softmax + etc
+    // Count MatMul operations (should be 6 for GQA: Q/K/V proj + attention + O proj)
+    int matmul_count = 0;
+    bool has_softmax = false;
+    for (const auto& node : nodes) {
+      std::string op_type = node.GetOperatorType();
+      if (op_type == "MatMul") {
+        matmul_count++;
+      } else if (op_type == "Softmax") {
+        has_softmax = true;
+      }
+    }
+    
+    // GQA pattern: 6 MatMuls + Softmax + other ops
+    if (matmul_count == 6 && has_softmax) {
+      LOG(ort_api_, logger_, INFO, "Detected GQA pattern (" << nodes.size() 
+                                   << " nodes, " << matmul_count << " MatMuls)");
+      LOG(ort_api_, logger_, INFO, "[NOTE] Fused attention optimization is under development");
+      LOG(ort_api_, logger_, INFO, "[NOTE] Falling back to unfused execution for now");
+      // TODO: Uncomment when fused attention is ready
+      // fused_attention_graph_ = std::make_unique<FusedAttentionGraph>(ort_api_);
+      // OrtStatus* status = fused_attention_graph_->Build(graph_inputs, graph_outputs, nodes);
+      // if (status == nullptr) {
+      //   return nullptr;  // Success - using fused path
+      // }
+      // ort_api_.ReleaseStatus(status);
+      // fused_attention_graph_.reset();
+      // Fall through to unfused path
+    }
+  }
+  
   // Check if this is an element-wise/simple operation
   if (nodes.size() == 1) {
     std::string op_type = nodes[0].GetOperatorType();
@@ -107,6 +140,9 @@ OrtStatus* Kernel::BuildAndCompile(Ort::ConstGraph graph) {
 
 OrtStatus* Kernel::Execute(OrtKernelContext* kernel_ctx) {
 #if HIPDNN_EP_HAS_HIPBLASLT
+  if (fused_attention_graph_) {
+    return fused_attention_graph_->Execute(kernel_ctx);
+  }
   if (elementwise_graph_) {
     return elementwise_graph_->Execute(kernel_ctx);
   }

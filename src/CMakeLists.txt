@@ -13,6 +13,7 @@ endif()
 if(hipblaslt_FOUND)
   add_subdirectory(blas_graph)
   add_subdirectory(elementwise_graph)  # Reshape, Transpose support
+  add_subdirectory(fused_attention_graph)  # Fused GQA attention
 endif()
 
 if(HIPDNN_EP_ENABLE_TORCH_MLIR)

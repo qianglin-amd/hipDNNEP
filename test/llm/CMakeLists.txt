@@ -89,3 +89,46 @@ target_compile_definitions(gqa_accuracy PRIVATE
 
 add_dependencies(gqa_accuracy generate_gqa_models)
 
+# Profiling executable
+add_executable(gqa_profile profile_gqa_ops.cc)
+
+target_include_directories(gqa_profile PRIVATE
+  ${CMAKE_SOURCE_DIR}/include
+  ${ONNXRUNTIME_INCLUDE_DIR}
+)
+
+target_link_libraries(gqa_profile PRIVATE
+  ${ONNXRUNTIME_LIB}
+  hip::host
+)
+
+target_compile_definitions(gqa_profile PRIVATE
+  HIPDNN_EP_LIB_PATH="$<TARGET_FILE:hipdnn_ep>"
+  ORT_API_MANUAL_INIT
+)
+
+add_dependencies(gqa_profile generate_gqa_models)
+
+# Fused attention test executable
+add_executable(test_fused_attention 
+  test_fused_attention.cc
+  ${CMAKE_SOURCE_DIR}/src/fused_attention_graph/fused_attention_kernels.hip
+)
+
+target_include_directories(test_fused_attention PRIVATE
+  ${CMAKE_SOURCE_DIR}/include
+  ${CMAKE_SOURCE_DIR}/src/fused_attention_graph
+)
+
+target_link_libraries(test_fused_attention PRIVATE
+  hip::host
+)
+
+target_compile_definitions(test_fused_attention PRIVATE
+  ORT_API_MANUAL_INIT
+)
+
+# Mark HIP file
+set_source_files_properties(${CMAKE_SOURCE_DIR}/src/fused_attention_graph/fused_attention_kernels.hip 
+  PROPERTIES LANGUAGE HIP)
+

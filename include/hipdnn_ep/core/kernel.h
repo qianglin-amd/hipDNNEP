@@ -6,6 +6,7 @@
 #include "hipdnn_ep/blas_graph/blas_graph.h"
 #if HIPDNN_EP_HAS_HIPBLASLT
 #include "hipdnn_ep/elementwise_graph/elementwise_graph.h"
+#include "hipdnn_ep/fused_attention_graph/fused_attention_graph.h"
 #endif
 #if HIPDNN_EP_HAS_HIPDNN
 #include "hipdnn_ep/hipdnn_graph/hipdnn_graph.h"
@@ -90,6 +91,9 @@ struct Kernel {
   
   // ElementwiseGraph for Reshape, Transpose, etc. (nullptr if not used)
   std::unique_ptr<ElementwiseGraph> elementwise_graph_;
+  
+  // FusedAttentionGraph for fused GQA operations (nullptr if not used)
+  std::unique_ptr<FusedAttentionGraph> fused_attention_graph_;
 #endif
 
 #ifdef HIPDNN_EP_ENABLE_TORCH_MLIR
