@@ -132,3 +132,22 @@ target_compile_definitions(test_fused_attention PRIVATE
 set_source_files_properties(${CMAKE_SOURCE_DIR}/src/fused_attention_graph/fused_attention_kernels.hip 
   PROPERTIES LANGUAGE HIP)
 
+# Fused attention 30-second benchmark
+add_executable(benchmark_fused_30s
+  benchmark_fused_30s.cc
+  ${CMAKE_SOURCE_DIR}/src/fused_attention_graph/fused_attention_kernels.hip
+)
+
+target_include_directories(benchmark_fused_30s PRIVATE
+  ${CMAKE_SOURCE_DIR}/include
+  ${CMAKE_SOURCE_DIR}/src/fused_attention_graph
+)
+
+target_link_libraries(benchmark_fused_30s PRIVATE
+  hip::host
+)
+
+target_compile_definitions(benchmark_fused_30s PRIVATE
+  ORT_API_MANUAL_INIT
+)
+
